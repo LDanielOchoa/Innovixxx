@@ -87,7 +87,16 @@ const hoveredEscoltaPosition = ref({ top: 0, left: 0 })
 const hoveredCluster = ref<any | null>(null)
 const hoveredClusterPosition = ref({ top: 0, left: 0 })
 
+// Listado (click) de los equipos agrupados bajo la mini card de cantidad
+const overlapList = ref<{ items: ClusterItem[]; top: number; left: number } | null>(null)
+
+const selectFromOverlapList = (item: ClusterItem) => {
+  overlapList.value = null
+  selectItem(item.data)
+}
+
 const clearHoverStates = () => {
+  overlapList.value = null
   hoveredItem.value = null
   hoveredEscoltaItem.value = null
   hoveredCluster.value = null
@@ -229,6 +238,7 @@ const hoveredEscoltaService = computed(() => {
 // Estado del mapa y marcadores
 let markersMap = new Map<string, any>()
 let clustersMap = new Map<string, any>()
+let overlapMarkersMap = new Map<string, any>()
 const TRACKING_RENDER_SIZE = 72
 const TRACKING_RENDER_ANCHOR_TOP = `-${TRACKING_RENDER_SIZE / 2}px`
 
@@ -249,7 +259,7 @@ interface Cluster {
 
 const CLUSTER_RADIUS_PX = 75
 
-const groupItemsIntoClusters = (items: ClusterItem[], zoom: number): { clusters: Cluster[]; singleItems: ClusterItem[] } => {
+const groupItemsIntoClusters = (items: ClusterItem[], zoom: number, radiusPx = CLUSTER_RADIUS_PX): { clusters: Cluster[]; singleItems: ClusterItem[] } => {
   const points = items.map(item => {
     const lat = item.lat
     const lng = item.lon
@@ -275,7 +285,7 @@ const groupItemsIntoClusters = (items: ClusterItem[], zoom: number): { clusters:
       const dx = points[i].x - points[j].x
       const dy = points[i].y - points[j].y
       const dist = Math.sqrt(dx * dx + dy * dy)
-      if (dist <= CLUSTER_RADIUS_PX) {
+      if (dist <= radiusPx) {
         points[j].visited = true
         currentCluster.push(points[j])
       }
@@ -442,6 +452,8 @@ const clearAllMarkers = () => {
     } catch (_) {}
   })
   clustersMap.clear()
+  overlapMarkersMap.forEach(m => { m.map = null })
+  overlapMarkersMap.clear()
   markersMap.forEach(m => {
     const frameId = m.animationFrameId
     if (frameId) cancelAnimationFrame(frameId)
@@ -535,6 +547,7 @@ const createHardwareMarkerElement = (hw: HardwareWs, isSelected: boolean) => {
   </svg>`
 
   const connector = document.createElement('div')
+  connector.className = 'marker-info-connector'
   connector.style.cssText = 'width:2px;height:7px;background:linear-gradient(to bottom, #38bdf8 0%, rgba(56,189,248,0) 100%);opacity:0.6;margin-top:-2px;border-radius:1px;'
 
   const tail = document.createElement('div')
@@ -722,7 +735,20 @@ const updateMarkerContent = (marker: any, hw: HardwareWs, isSelected: boolean) =
     inner.style.transform = `scale(${scale})`
   }
 
-  const speedBadge = content.querySelector('.tail-speed') as HTMLElement | null
+  // La card y el conector también se reducen y se acercan al icono escalado
+  const connectorEl = content.querySelector('.marker-info-connector') as HTMLElement | null
+  if (connectorEl) {
+    connectorEl.style.marginTop = `${-2 - 36 * (1 - scale)}px`
+    connectorEl.style.transform = `scale(${scale})`
+    connectorEl.style.transformOrigin = 'top center'
+  }
+  const tailEl = content.querySelector('.marker-info-tail') as HTMLElement | null
+  if (tailEl) {
+    tailEl.style.transform = `scale(${scale})`
+    tailEl.style.transformOrigin = 'top center'
+  }
+
+  const speedBadge =content.querySelector('.tail-speed') as HTMLElement | null
   if (speedBadge) {
     speedBadge.textContent = `${Math.round(speedVal)}`
   }
@@ -1172,6 +1198,69 @@ const updateMarkersOnMap = () => {
       clustersMap.delete(key)
     }
   })
+
+  // 4. Mini card con la cantidad cuando hay varios equipos en la misma coordenada
+  const activeOverlapKeys = new Set<string>()
+  const zoomScale = getZoomScaleFactor()
+  const iconTopOffset = 36 * zoomScale + 24
+  // Se agrupa por cercanía en pantalla (los iconos se solapan visualmente aunque
+  // las coordenadas no sean idénticas)
+  const overlapGroups = singleItems.length > 1
+    ? groupItemsIntoClusters(singleItems, currentZoom, Math.max(20, 56 * zoomScale)).clusters
+    : []
+  overlapGroups.forEach(group => {
+    const total = group.items.length
+    const key = group.items.map(i => i.id).sort().join('|')
+    activeOverlapKeys.add(key)
+    const position = { lat: group.centerLat, lng: group.centerLng }
+    let oMarker = overlapMarkersMap.get(key)
+    if (!oMarker) {
+      const content = document.createElement('div')
+      content.className = 'overlap-count-marker'
+      content.style.cssText = 'position:relative;width:0;height:0;pointer-events:none;'
+      const pill = document.createElement('div')
+      pill.className = 'overlap-count-pill'
+      pill.style.cssText = 'position:absolute;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:5px;padding:3px 9px;border-radius:9999px;white-space:nowrap;background:rgba(11,15,25,0.92);border:1px solid rgba(56,189,248,0.45);box-shadow:0 4px 14px rgba(0,0,0,0.5);font-family:Inter,sans-serif;pointer-events:auto;cursor:pointer;'
+      pill.addEventListener('click', (e) => {
+        e.stopPropagation()
+        const mapDiv = map.value?.getDiv()
+        if (!mapDiv) return
+        const mapRect = mapDiv.getBoundingClientRect()
+        const r = pill.getBoundingClientRect()
+        overlapList.value = {
+          items: oMarker.groupItems || [],
+          top: r.top - mapRect.top - 8,
+          left: r.left - mapRect.left + r.width / 2
+        }
+      })
+      oMarker = new (google.maps as any).marker.AdvancedMarkerElement({
+        position,
+        map: map.value,
+        content,
+        zIndex: 600
+      })
+      content.appendChild(pill)
+      overlapMarkersMap.set(key, oMarker)
+    } else {
+      oMarker.map = map.value
+      oMarker.position = position
+    }
+    oMarker.groupItems = group.items
+    if (overlapList.value && overlapList.value.items.length) {
+      // Mantener el listado abierto sincronizado si es el mismo grupo
+      const sameGroup = overlapList.value.items.some(i => group.items.some(g => g.id === i.id))
+      if (sameGroup) overlapList.value.items = group.items
+    }
+    const pill = (oMarker.content as HTMLElement).querySelector('.overlap-count-pill') as HTMLElement
+    pill.style.bottom = `${iconTopOffset}px`
+    pill.innerHTML = `<span style="font-size:11px;font-weight:900;color:#38bdf8;line-height:1;">${total}</span><span style="font-size:9px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#cbd5e1;line-height:1;">${t('tracking.devices')}</span>`
+  })
+  overlapMarkersMap.forEach((oMarker, key) => {
+    if (!activeOverlapKeys.has(key)) {
+      oMarker.map = null
+      overlapMarkersMap.delete(key)
+    }
+  })
 }
 
 const adjustMapTilt = (targetMap: any) => {
@@ -1205,6 +1294,7 @@ watch(map, (newMap) => {
     })
 
     newMap.addListener('dragstart', clearHoverStates)
+    newMap.addListener('click', () => { overlapList.value = null })
 
     newMap.addListener('zoom_changed', () => {
       clearHoverStates()
@@ -1963,6 +2053,41 @@ const hoveredEscoltaServiceEstadoInfo = computed(() => {
                   {{ Math.round(item.data.speed) }} km/h
                 </span>
               </div>
+            </div>
+          </div>
+          <div class="w-0 h-0 border-l-8 border-l-transparent border-r-8 border-r-transparent border-t-8 border-t-white dark:border-t-[#13161C] -mt-[1px]"></div>
+        </div>
+      </Transition>
+
+      <!-- Listado al hacer click en la mini card de cantidad -->
+      <Transition name="hover-card-pop">
+        <div
+          v-if="overlapList"
+          :style="{ top: overlapList.top + 'px', left: overlapList.left + 'px' }"
+          class="absolute z-40 transform -translate-x-1/2 -translate-y-full flex flex-col items-center select-none"
+        >
+          <div class="w-[245px] bg-white/95 dark:bg-[#13161C]/95 backdrop-blur-xl rounded-[16px] p-3.5 border border-slate-200/80 dark:border-white/10 shadow-[0_16px_40px_rgba(0,0,0,0.15)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.6)] text-left flex flex-col gap-3 font-sans">
+            <div class="flex items-center justify-between pb-2 border-b border-slate-200/60 dark:border-white/5">
+              <h4 class="text-[12px] font-bold text-slate-800 dark:text-white tracking-tight">
+                {{ overlapList.items.length }} {{ t('tracking.devices') }}
+              </h4>
+              <button
+                class="text-[11px] leading-none text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white cursor-pointer px-1"
+                @click="overlapList = null"
+              >✕</button>
+            </div>
+            <div class="max-h-[180px] overflow-y-auto custom-scrollbar flex flex-col gap-1.5 pr-0.5">
+              <button
+                v-for="item in overlapList.items"
+                :key="item.id"
+                class="flex items-center justify-between p-2 rounded-[12px] bg-slate-50 dark:bg-[#181C24]/80 border border-slate-200/60 dark:border-white/5 hover:border-emerald-500/50 text-[10px] cursor-pointer text-left"
+                @click="selectFromOverlapList(item)"
+              >
+                <span class="text-slate-800 dark:text-slate-200 font-bold truncate">{{ item.data?.nombre || item.data?.placa || item.id }}</span>
+                <span v-if="item.data?.speed !== undefined" class="text-[9px] font-mono font-semibold text-slate-500 dark:text-slate-400 shrink-0 ml-2">
+                  {{ Math.round(item.data.speed) }} km/h
+                </span>
+              </button>
             </div>
           </div>
           <div class="w-0 h-0 border-l-8 border-l-transparent border-r-8 border-r-transparent border-t-8 border-t-white dark:border-t-[#13161C] -mt-[1px]"></div>

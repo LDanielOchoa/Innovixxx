@@ -25,6 +25,7 @@ import {
   FilterIcon,
   Comment01Icon
 } from '@hugeicons/core-free-icons'
+import * as XLSX from 'xlsx'
 import Column from 'primevue/column'
 import { useToast } from 'primevue/usetoast'
 import { fetchAlertasListadoApi } from '../services/servicios.api'
@@ -358,6 +359,33 @@ const formatDate = (dateStr: string) => {
   if (!dateStr) return '---'
   return dateStr
 }
+
+// Exporta a Excel lo que se ve en la tabla (respeta filtros y búsqueda, no solo la página actual)
+const exportToExcel = () => {
+  if (!filteredItems.value.length) return
+
+  const rows = filteredItems.value.map(item => ({
+    [t('servicios.thId')]: item.id_servicio,
+    [t('servicios.thDate')]: item.fecha_hora,
+    [t('servicios.thHardware')]: item.hardware,
+    [t('servicios.thAlerts')]: item.tipo_alerta,
+    [t('servicios.excelHeaderLatitude')]: item.latitud,
+    [t('servicios.excelHeaderLongitude')]: item.longitud,
+    [t('servicios.thVisibility')]: item.visible ? t('servicios.visibleStatus') : t('servicios.hiddenStatus'),
+    [t('servicios.thSolved')]: item.solventada ? t('servicios.yes') : t('servicios.no'),
+    [t('servicios.thAuthor')]: item.solventada && item.solventada_por && item.solventada_por !== 'Desconocido' ? item.solventada_por : '',
+    [t('servicios.thComment')]: item.comentario || ''
+  }))
+
+  const worksheet = XLSX.utils.json_to_sheet(rows)
+  worksheet['!cols'] = [
+    { wch: 14 }, { wch: 20 }, { wch: 24 }, { wch: 22 }, { wch: 14 },
+    { wch: 14 }, { wch: 14 }, { wch: 12 }, { wch: 22 }, { wch: 40 }
+  ]
+  const workbook = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(workbook, worksheet, t('servicios.excelSheetNameAlerts'))
+  XLSX.writeFile(workbook, `${t('servicios.excelFileNameAlerts')}_${fechaRango.value.start}_${fechaRango.value.end}.xlsx`)
+}
 </script>
 
 <template>
@@ -635,6 +663,21 @@ const formatDate = (dateStr: string) => {
             :size="16" 
             :class="{ 'animate-spin': isLoading }"
           />
+        </button>
+      </div>
+
+      <!-- Derecha: Botón Exportar -->
+      <div class="flex items-center gap-3 w-full xl:w-auto justify-start xl:justify-end">
+        <button
+          @click.stop="exportToExcel"
+          :disabled="!filteredItems.length"
+          :title="t('common.btnExport')"
+          class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white dark:bg-[#13161C]/70 border border-slate-200/70 dark:border-white/[0.08] text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-[#3b82f6] dark:hover:text-[#5da6fc] hover:bg-slate-50 dark:hover:bg-white/[0.04] hover:border-[#3b82f6]/25 active:scale-95 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          <svg class="w-3.5 h-3.5 opacity-75" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+          </svg>
+          <span>{{ t('common.btnExport') }}</span>
         </button>
       </div>
     </div>

@@ -72,6 +72,7 @@ export interface Posicion {
   speed: string
   time_dv: string
   time_fx: string
+  id_geofence?: number | string
 }
 
 export interface MapPositionsPayload {

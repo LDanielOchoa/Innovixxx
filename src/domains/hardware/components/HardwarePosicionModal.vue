@@ -15,8 +15,10 @@ import {
   ArrowLeftDoubleIcon,
   ArrowRightDoubleIcon,
   FastWindIcon,
-  MapsIcon
+  MapsIcon,
+  Download01Icon
 } from '@hugeicons/core-free-icons'
+import * as XLSX from 'xlsx'
 import { useGoogleMaps } from '../../../composables/useGoogleMaps'
 import { useMapSetup } from '../../../composables/useMapSetup'
 import { ThreeMarkerRenderer } from '../../../utils/threeMarkerRenderer'
@@ -1078,6 +1080,33 @@ const loadGeocercasList = async () => {
 
 const positionCount = computed(() => posiciones.value.length)
 
+// Cantidad de puntos del recorrido que pasaron por cada geocerca (según id_geofence)
+const geofenceCounts = computed(() => {
+  const counts = new Map<string, number>()
+  posiciones.value.forEach(p => {
+    const id = p.id_geofence
+    if (id === undefined || id === null || String(id) === '0' || id === '') return
+    const key = String(id)
+    counts.set(key, (counts.get(key) || 0) + 1)
+  })
+  return counts
+})
+
+const selectedGeocercaCounts = computed(() =>
+  geocercasList.value
+    .filter(g => selectedGeocercaIds.value.has(g.id_geocerca))
+    .map(g => ({
+      id: g.id_geocerca,
+      nombre: g.nombre,
+      color: g.color || '#f59e0b',
+      count: geofenceCounts.value.get(String(g.id_geocerca)) || 0
+    }))
+    .sort((a, b) => b.count - a.count || (a.nombre || '').localeCompare(b.nombre || ''))
+)
+
+const geocercasWithPoints = computed(() => selectedGeocercaCounts.value.filter(g => g.count > 0))
+const maxGeocercaCount = computed(() => Math.max(1, ...selectedGeocercaCounts.value.map(g => g.count)))
+
 const clusterSummaryText = computed(() => {
   if (!posiciones.value.length) return ''
   return t('hardware.visibleOf', { visible: visiblePointCount.value, total: positionCount.value })
@@ -1160,6 +1189,55 @@ const formatUnixTimeOnly = (unixTimestamp: string): string => {
   const hours = String(date.getHours()).padStart(2, '0')
   const minutes = String(date.getMinutes()).padStart(2, '0')
   return `${hours}:${minutes}`
+}
+
+// ── Reporte Excel ─────────────────────────────────────────────
+const getDireccionCardinal = (course: string | number): string => {
+  const grados = Number(course)
+  if (isNaN(grados)) return ''
+  const puntos = ['Norte', 'Noreste', 'Este', 'Sureste', 'Sur', 'Suroeste', 'Oeste', 'Noroeste']
+  const idx = Math.round((((grados % 360) + 360) % 360) / 45) % 8
+  return `${puntos[idx]} (${grados}°)`
+}
+
+const downloadExcel = () => {
+  if (!posiciones.value.length) return
+
+  const geocercaPorId = new Map(geocercasList.value.map(g => [String(g.id_geocerca), g.nombre]))
+  const empresa = selectedGroup.value?.nombre || ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+
+  const filas = posiciones.value.map(p => {
+    const ts = parseInt(p.time_fx)
+    const d = isNaN(ts) ? null : new Date(ts * 1000)
+    const idGeo = p.id_geofence
+    const tipoPunto = idGeo && String(idGeo) !== '0'
+      ? (geocercaPorId.get(String(idGeo)) || 'Desconocido')
+      : 'Desconocido'
+
+    return {
+      'EMPRESA': empresa,
+      'ID HARDWARE': props.hardware?.id_hardware || '',
+      'NOMBRE HARDWARE': props.hardware?.nombre || '',
+      'FECHA': d ? `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` : '',
+      'HORA': d ? `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}` : '',
+      'VELOCIDAD (KM/H)': Number(p.speed),
+      'LATITUD': Number(p.lat),
+      'LONGITUD': Number(p.lon),
+      'DIRECCIÓN': getDireccionCardinal(p.course),
+      'TIPO DE PUNTO': tipoPunto
+    }
+  })
+
+  const worksheet = XLSX.utils.json_to_sheet(filas)
+  worksheet['!cols'] = [
+    { wch: 24 }, { wch: 14 }, { wch: 24 }, { wch: 12 }, { wch: 10 },
+    { wch: 18 }, { wch: 12 }, { wch: 12 }, { wch: 18 }, { wch: 28 }
+  ]
+  const workbook = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(workbook, worksheet, 'Posiciones')
+  const nombreArchivo = (props.hardware?.nombre || 'hardware').replace(/[\\/:*?"<>|]/g, '_')
+  XLSX.writeFile(workbook, `reporte_posiciones_${nombreArchivo}_${new Date().toISOString().split('T')[0]}.xlsx`)
 }
 
 const firstPosition = computed(() => posiciones.value.length ? posiciones.value[0] : null)
@@ -1296,6 +1374,12 @@ onUnmounted(() => {
                 <span class="block text-[10px] text-slate-400 dark:text-slate-500 uppercase tracking-wider">{{ g.tipo }}</span>
               </span>
               <span
+                v-if="selectedGeocercaIds.has(g.id_geocerca) && positionCount > 0"
+                class="shrink-0 text-[10px] font-bold tabular-nums px-1.5 py-0.5 rounded-full"
+                :class="(geofenceCounts.get(String(g.id_geocerca)) || 0) > 0 ? 'bg-blue-500/15 text-blue-500 dark:text-blue-400' : 'bg-slate-200/60 dark:bg-white/5 text-slate-400'"
+                :title="'Puntos del recorrido dentro de esta geocerca'"
+              >{{ geofenceCounts.get(String(g.id_geocerca)) || 0 }} pts</span>
+              <span
                 v-if="selectedGeocercaIds.has(g.id_geocerca) && geocercaDetalleCache.has(g.id_geocerca)"
                 role="button"
                 title="Centrar en el mapa"
@@ -1375,10 +1459,20 @@ onUnmounted(() => {
               <HugeiconsIcon v-if="isLoading" :icon="Loading02Icon" :size="14" class="animate-spin" />
               <span>{{ isLoading ? t('hardware.loading') : t('hardware.btnQuery') }}</span>
             </button>
+            <button
+              v-if="positionCount > 0"
+              type="button"
+              @click="downloadExcel"
+              title="Descargar reporte en Excel"
+              class="inline-flex items-center gap-1.5 px-4 py-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-[12px] font-bold transition-all active:scale-95 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <HugeiconsIcon :icon="Download01Icon" :size="14" />
+              <span>Excel</span>
+            </button>
           </div>
         </div>
 
-        <div v-if="positionCount > 0" class="absolute top-[104px] left-[296px] z-20 bg-white/95 dark:bg-[#1A1D24]/95 backdrop-blur-xl border border-slate-200/60 dark:border-white/10 rounded-2xl shadow-[0_8px_30px_rgba(0,0,0,0.1)] dark:shadow-[0_8px_30px_rgba(0,0,0,0.4)] px-4 py-3 max-w-xs">
+        <div v-if="positionCount > 0" class="absolute top-[104px] left-[296px] z-20 bg-white/95 dark:bg-[#1A1D24]/95 backdrop-blur-xl border border-slate-200/60 dark:border-white/10 rounded-2xl shadow-[0_8px_30px_rgba(0,0,0,0.1)] dark:shadow-[0_8px_30px_rgba(0,0,0,0.4)] px-4 py-3 max-w-xs min-w-[230px]">
           <div class="flex items-center gap-2 mb-2">
             <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">{{ t('hardware.positions') }}</span>
             <span class="text-[11px] font-bold text-[#3b82f6] dark:text-[#5da6fc] bg-[#3b82f6]/10 dark:bg-[#5da6fc]/10 px-2 py-0.5 rounded-full">{{ positionCount }}</span>
@@ -1396,6 +1490,35 @@ onUnmounted(() => {
               <span class="font-semibold text-slate-700 dark:text-slate-200">{{ formatUnixTime(lastPosition.time_fx) }}</span>
             </div>
           </div>
+            <div v-if="selectedGeocercaCounts.length" class="pt-2 mt-2 border-t border-slate-200/60 dark:border-white/10">
+              <div class="flex items-center justify-between mb-1.5">
+                <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">Geocercas</span>
+                <span class="text-[10px] text-slate-400 dark:text-slate-500">{{ geocercasWithPoints.length }} con puntos</span>
+              </div>
+              <div class="max-h-[220px] overflow-y-auto pr-1 space-y-1">
+                <div
+                  v-for="gc in selectedGeocercaCounts"
+                  :key="gc.id"
+                  class="relative overflow-hidden rounded-lg bg-slate-100/70 dark:bg-white/5 px-2.5 py-1.5"
+                  :class="gc.count === 0 ? 'opacity-60' : ''"
+                >
+                  <div
+                    v-if="gc.count > 0"
+                    class="absolute inset-y-0 left-0 opacity-20"
+                    :style="{ background: gc.color, width: (gc.count / maxGeocercaCount) * 100 + '%' }"
+                  ></div>
+                  <div class="relative flex items-center gap-2">
+                    <span class="w-2 h-2 rounded-full shrink-0" :style="{ background: gc.color }"></span>
+                    <span class="text-[11px] font-semibold text-slate-700 dark:text-slate-200 truncate flex-1 min-w-0" :title="gc.nombre">{{ gc.nombre }}</span>
+                    <template v-if="gc.count > 0">
+                      <span class="text-[11px] font-bold tabular-nums text-slate-800 dark:text-white">{{ gc.count }}</span>
+                      <span class="text-[10px] text-slate-400 dark:text-slate-500">{{ gc.count === 1 ? 'punto' : 'puntos' }}</span>
+                    </template>
+                    <span v-else class="text-[10px] font-semibold text-slate-400 dark:text-slate-500">Sin puntos</span>
+                  </div>
+                </div>
+              </div>
+            </div>
         </div>
 
         <div v-if="isLoading && !isLoadingMap" class="absolute inset-0 z-10 flex items-center justify-center bg-slate-100/40 dark:bg-[#0F1115]/40">
