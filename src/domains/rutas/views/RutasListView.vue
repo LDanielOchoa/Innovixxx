@@ -215,11 +215,18 @@ const flyToMap = async (mapInstance: any, targetLatLng: any, targetZoom: number 
 }
 
 // Carga el catálogo de tipos de parada si aún no está (reutilizado por onMounted y onRowClick)
-const asegurarTiposParada = async () => {
-  if (tiposParada.value.length === 0) {
-    try { tiposParada.value = await fetchTiposParadaApi() }
-    catch (e) { console.error('Error al obtener tipos de parada:', e) }
+// Reutiliza la petición en curso para no duplicarla; si falla o devuelve [], se reintenta en la siguiente llamada.
+let tiposPromise: Promise<void> | null = null
+const asegurarTiposParada = (): Promise<void> => {
+  if (tiposParada.value.length > 0) return Promise.resolve()
+  if (!tiposPromise) {
+    tiposPromise = (async () => {
+      try { tiposParada.value = await fetchTiposParadaApi() }
+      catch (e) { console.error('Error al obtener tipos de parada:', e) }
+      finally { tiposPromise = null }
+    })()
   }
+  return tiposPromise
 }
 
 const onRowClick = async (ruta: Ruta) => {
@@ -227,7 +234,8 @@ const onRowClick = async (ruta: Ruta) => {
   selectedRuta.value = ruta
   
   if (!selectedGroup.value?.id || !map.value) return
-  
+
+  const idPedido = ruta.id_ruta
   isLoadingRouteDetails.value = true
   clearMap()
   
@@ -236,6 +244,9 @@ const onRowClick = async (ruta: Ruta) => {
       fetchRutaDetallesApi(selectedGroup.value.id, ruta.id_ruta),
       asegurarTiposParada()
     ])
+
+    // Respuesta obsoleta: el usuario ya seleccionó otra ruta; no dibujar ni hacer fitBounds
+    if (selectedRuta.value?.id_ruta !== idPedido) return
 
     if (detalle && detalle.paradas && detalle.paradas.length > 0) {
       activeRouteColor.value = detalle.color || '#60a5fa'
@@ -262,7 +273,8 @@ const onRowClick = async (ruta: Ruta) => {
   } catch(e) {
     console.error('Error fetching ruta detalles:', e)
   } finally {
-    isLoadingRouteDetails.value = false
+    // Solo la petición vigente apaga el indicador; una obsoleta no debe apagar la carga de la ruta actual
+    if (selectedRuta.value?.id_ruta === idPedido) isLoadingRouteDetails.value = false
   }
 }
 
