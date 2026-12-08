@@ -1310,7 +1310,7 @@ const saveRuta = async () => {
 
   await ensureTiposParada()
   if (paradasTemporales.value.length > 0) {
-    paradasTemporales.value = normalizarExtremos(paradasTemporales.value, tiposParada.value)
+    normalizarParadasYRedibujar()
   }
 
   const paradasPayload: ParadaPayload[] = paradasTemporales.value.map(({ lat, lon, tipo }) => ({
@@ -1559,10 +1559,14 @@ const clearParadasTemporales = () => {
 
 const selectAndSaveTipoParada = (idTipo: number) => {
   if (editingParadaIndex.value === null) return
+  const index = editingParadaIndex.value
   editingTipoParada.value = idTipo
-  updateParadaTipo(editingParadaIndex.value, idTipo, false)
+  updateParadaTipo(index, idTipo, false)
   normalizarParadasYRedibujar()
-  recalculateFromIndex(editingParadaIndex.value, paradasTemporales.value, routeColor.value, isGpsRoute.value)
+  if (paradasTemporales.value[index]?.tipo !== idTipo) {
+    showModalMessage(t('rutas.warningAutoExtremos'), 'warning')
+  }
+  recalculateFromIndex(index, paradasTemporales.value, routeColor.value, isGpsRoute.value)
   isEditParadaModalOpen.value = false
   editingParadaIndex.value    = null
   editingTipoParada.value     = null
@@ -1570,9 +1574,14 @@ const selectAndSaveTipoParada = (idTipo: number) => {
 
 const saveEditingParada = () => {
   if (editingParadaIndex.value === null || editingTipoParada.value === null) return
-  updateParadaTipo(editingParadaIndex.value, editingTipoParada.value, false)
+  const index = editingParadaIndex.value
+  const tipoElegido = editingTipoParada.value
+  updateParadaTipo(index, tipoElegido, false)
   normalizarParadasYRedibujar()
-  recalculateFromIndex(editingParadaIndex.value, paradasTemporales.value, routeColor.value, isGpsRoute.value)
+  if (paradasTemporales.value[index]?.tipo !== tipoElegido) {
+    showModalMessage(t('rutas.warningAutoExtremos'), 'warning')
+  }
+  recalculateFromIndex(index, paradasTemporales.value, routeColor.value, isGpsRoute.value)
   isEditParadaModalOpen.value = false
   editingParadaIndex.value    = null
   editingTipoParada.value     = null

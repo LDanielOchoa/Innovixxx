@@ -21,7 +21,7 @@ export const TIPO_PARADA_FALLBACK: Readonly<TiposRutaResueltos> = Object.freeze(
   normal: 1
 })
 
-const normalizarTexto = (texto: string): string =>
+export const normalizarTexto = (texto: string): string =>
   texto
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -29,7 +29,7 @@ const normalizarTexto = (texto: string): string =>
     .trim()
     .replace(/\s+/g, ' ')
 
-const esTipoInicio = (norm: string): boolean =>
+export const esTipoInicio = (norm: string): boolean =>
   norm === 'inicio' ||
   norm === 'start' ||
   norm === 'punto de inicio' ||
@@ -39,7 +39,7 @@ const esTipoInicio = (norm: string): boolean =>
   norm.includes('inicial') ||
   /\bstart\b/.test(norm)
 
-const esTipoFin = (norm: string): boolean =>
+export const esTipoFin = (norm: string): boolean =>
   norm === 'fin' ||
   norm === 'final' ||
   norm === 'end' ||
@@ -50,7 +50,7 @@ const esTipoFin = (norm: string): boolean =>
   /\bfinal\b/.test(norm) ||
   /\bend\b/.test(norm)
 
-const esTipoControl = (norm: string): boolean =>
+export const esTipoControl = (norm: string): boolean =>
   norm.includes('control') || norm.includes('checkpoint')
 
 const esTipoEspecialConocido = (norm: string): boolean =>
@@ -141,24 +141,39 @@ const parseTimestampMs = (valor: string | number | null | undefined): number | n
 
   if (/^0000-00-00/.test(texto)) return null
 
+  const dmyMatch = /^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(texto)
+  if (dmyMatch) {
+    const day = Number(dmyMatch[1])
+    const month = Number(dmyMatch[2])
+    const year = Number(dmyMatch[3])
+    const hour = dmyMatch[4] ? Number(dmyMatch[4]) : 0
+    const minute = dmyMatch[5] ? Number(dmyMatch[5]) : 0
+    const second = dmyMatch[6] ? Number(dmyMatch[6]) : 0
+    if (
+      month < 1 || month > 12 ||
+      day < 1 || day > 31 ||
+      hour > 23 || minute > 59 || second > 59
+    ) {
+      return null
+    }
+    const date = new Date(year, month - 1, day, hour, minute, second)
+    if (
+      date.getFullYear() !== year ||
+      date.getMonth() !== month - 1 ||
+      date.getDate() !== day
+    ) {
+      return null
+    }
+    const ms = date.getTime()
+    return Number.isNaN(ms) ? null : ms
+  }
+
   const isoCandidate = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/.test(texto)
     ? texto.replace(/\s+/, 'T')
     : texto
 
   const parsed = Date.parse(isoCandidate)
   if (!Number.isNaN(parsed)) return parsed
-
-  const dmyMatch = /^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(texto)
-  if (dmyMatch) {
-    const day = Number(dmyMatch[1])
-    const month = Number(dmyMatch[2]) - 1
-    const year = Number(dmyMatch[3])
-    const hour = dmyMatch[4] ? Number(dmyMatch[4]) : 0
-    const minute = dmyMatch[5] ? Number(dmyMatch[5]) : 0
-    const second = dmyMatch[6] ? Number(dmyMatch[6]) : 0
-    const ms = new Date(year, month, day, hour, minute, second).getTime()
-    return Number.isNaN(ms) ? null : ms
-  }
 
   return null
 }

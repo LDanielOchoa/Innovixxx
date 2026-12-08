@@ -2,7 +2,14 @@ import { ref, shallowRef, watch, onUnmounted } from 'vue'
 import type { Ref } from 'vue'
 import type { ParadaPayload, TipoParada } from '../types/ruta'
 import { agruparParadasPorZoom, RADIO_AGRUPACION_PX } from '../utils/rutasCluster.util'
-import { resolverTiposRuta, type TiposRutaResueltos } from '../utils/rutaExtremos.util'
+import {
+  esTipoControl,
+  esTipoFin,
+  esTipoInicio,
+  normalizarTexto,
+  resolverTiposRuta,
+  type TiposRutaResueltos
+} from '../utils/rutaExtremos.util'
 
 import rutaBalanza from '../../../assets/ruta_balanza.png'
 import rutaFin from '../../../assets/ruta_fin.png'
@@ -26,13 +33,6 @@ const escapeHtml = (texto: string): string =>
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
 
-const normalizarNombre = (nombre: string): string =>
-  nombre
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .trim()
-
 const getIconUrl = (
   tipoId: number,
   tiposResueltos: TiposRutaResueltos,
@@ -44,13 +44,13 @@ const getIconUrl = (
 
   const tipoCatalogo = tiposCatalogo.find(t => t.id_tipo === tipoId)
   if (tipoCatalogo?.nombre) {
-    const norm = normalizarNombre(tipoCatalogo.nombre)
+    const norm = normalizarTexto(tipoCatalogo.nombre)
     if (norm.includes('gasolinera') || norm.includes('gasolineria') || norm.includes('fuel')) return rutaGasolinera
     if (norm.includes('parqueadero') || norm.includes('parking')) return rutaParqueadero
     if (norm.includes('balanza') || norm.includes('escala') || norm.includes('weight')) return rutaBalanza
-    if (norm.includes('control') || norm.includes('checkpoint')) return rutaPuntoControl
-    if (norm.includes('inicio') || norm.includes('inicial') || /\bstart\b/.test(norm)) return rutaInicio
-    if (/\bfin\b/.test(norm) || /\bfinal\b/.test(norm) || /\bend\b/.test(norm)) return rutaFin
+    if (esTipoControl(norm)) return rutaPuntoControl
+    if (esTipoInicio(norm)) return rutaInicio
+    if (esTipoFin(norm)) return rutaFin
   }
 
   switch (tipoId) {
