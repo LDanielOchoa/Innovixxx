@@ -1,0 +1,205 @@
+openapi: 3.1.0
+info:
+  title: Innovixing — API de Rutas y posiciones GPS (consumida por el frontend)
+  version: 1.0.0
+  description: |
+    Documentación de los endpoints EXISTENTES que usa el módulo de Rutas.
+    El backend es remoto (admin.innovixing.com) y NO cambia en PEPE-2 (ADR-1).
+    Convención: el orden del array `paradas` es el orden del recorrido.
+    Regla de cliente (ADR-2 / REQ-2): paradas[0] = Inicio, paradas[n-1] = Fin,
+    ninguna intermedia es Inicio ni Fin. Con un solo punto, ese punto es Inicio.
+servers:
+  - url: https://admin.innovixing.com
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/ruta/parada/listar_tipos/:
+    post:
+      summary: Catálogo de tipos de parada
+      parameters: [{ $ref: '#/components/parameters/IdGrupo' }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data: { type: array, items: { $ref: '#/components/schemas/TipoParada' } }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/ruta/ver_detalles/:
+    post:
+      summary: Detalle de una ruta con sus paradas
+      parameters: [{ $ref: '#/components/parameters/IdGrupo' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id_grupo, id_ruta]
+              properties:
+                id_grupo: { type: string }
+                id_ruta: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data: { $ref: '#/components/schemas/RutaDetalle' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/ruta/crear/:
+    post:
+      summary: Crear ruta
+      parameters: [{ $ref: '#/components/parameters/IdGrupo' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RutaCreatePayload' }
+      responses:
+        '200': { $ref: '#/components/responses/Ack' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/ruta/actualizar/:
+    post:
+      summary: Actualizar ruta (reemplaza la lista completa de paradas)
+      parameters: [{ $ref: '#/components/parameters/IdGrupo' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RutaUpdatePayload' }
+      responses:
+        '200': { $ref: '#/components/responses/Ack' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/hardware/get_map_positions/:
+    post:
+      summary: Posiciones GPS de un dispositivo en un rango
+      description: El orden de la respuesta NO está garantizado; el cliente ordena por time_fx (fallback server_time) — REQ-1.
+      parameters: [{ $ref: '#/components/parameters/IdGrupo' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id_hardware, id_grupo, desde, hasta]
+              properties:
+                id_hardware: { type: string }
+                id_grupo: { type: string }
+                desde: { type: string, description: 'Fecha/hora inicio del rango' }
+                hasta: { type: string, description: 'Fecha/hora fin del rango' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data:
+                        type: object
+                        properties:
+                          data: { type: array, items: { $ref: '#/components/schemas/Posicion' } }
+        default: { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer }
+  parameters:
+    IdGrupo:
+      name: id-grupo
+      in: header
+      required: false
+      schema: { type: string }
+  responses:
+    Ack:
+      description: Resultado de la operación
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Envelope' }
+    Error:
+      description: Error (HTTP no-2xx o done=false)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Envelope' }
+  schemas:
+    Envelope:
+      type: object
+      required: [done]
+      properties:
+        done: { type: boolean }
+        message: { type: string }
+        data: {}
+    TipoParada:
+      type: object
+      required: [id_tipo, nombre]
+      properties:
+        id_tipo: { type: integer, description: 'Fallback cliente si no se resuelve por nombre: Inicio=6, Fin=7, Normal=1 (REQ-3)' }
+        nombre: { type: string }
+    ParadaPayload:
+      type: object
+      required: [lat, lon, tipo]
+      properties:
+        lat: { type: number }
+        lon: { type: number }
+        tipo: { type: integer, description: id_tipo de TipoParada }
+    ParadaDetalle:
+      type: object
+      properties:
+        id_parada: { type: integer }
+        lat: { type: string }
+        lon: { type: string }
+        id_tipo_parada: { type: integer }
+        tipo_nombre: { type: string }
+    RutaDetalle:
+      type: object
+      properties:
+        id_ruta: { type: string }
+        nombre: { type: string }
+        descripcion: { type: string }
+        color: { type: string }
+        descripcion_punto_inicial: { type: [string, 'null'] }
+        descripcion_punto_final: { type: [string, 'null'] }
+        created_at: { type: string }
+        updated_at: { type: string }
+        is_active: { type: boolean }
+        optimizar: { type: boolean }
+        paradas: { type: array, items: { $ref: '#/components/schemas/ParadaDetalle' } }
+    RutaCreatePayload:
+      type: object
+      required: [id_grupo, nombre, descripcion]
+      properties:
+        id_grupo: { type: string }
+        nombre: { type: string }
+        descripcion: { type: string }
+        color: { type: string }
+        descripcion_punto_inicial: { type: string }
+        descripcion_punto_final: { type: string }
+        optimizar: { type: boolean }
+        paradas: { type: array, items: { $ref: '#/components/schemas/ParadaPayload' } }
+    RutaUpdatePayload:
+      allOf:
+        - $ref: '#/components/schemas/RutaCreatePayload'
+        - type: object
+          required: [id_ruta, color, paradas]
+          properties:
+            id_ruta: { type: string }
+    Posicion:
+      type: object
+      properties:
+        lat: { type: string }
+        lon: { type: string }
+        time_fx: { type: string, description: 'Hora del GPS (clave de orden principal)' }
+        server_time: { type: string, description: 'Clave de orden secundaria' }
+        time_dv: { type: string }
+        speed: { type: string }
+        course: { type: string }
+        battery: { type: string }
+        sos: { type: string }
+        id_geofence: { type: [integer, string] }
