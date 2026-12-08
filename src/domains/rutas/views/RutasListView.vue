@@ -23,6 +23,7 @@ import { fetchRutasApi, setRutaEstadoApi, fetchRutaDetallesApi, fetchTiposParada
 import { fetchHardwareSimplesApi } from '../../servicios/services/servicios.api'
 import { fetchMapPositionsApi } from '../../hardware/services/hardware.api'
 import type { Ruta, TipoParada } from '../types/ruta'
+import { normalizarExtremos } from '../utils/rutaExtremos.util'
 import type { HardwareSimple } from '../../servicios/types/servicio'
 import { useI18n } from 'vue-i18n'
 import { useGroupStore } from '../../../stores/group.store'
@@ -213,6 +214,14 @@ const flyToMap = async (mapInstance: any, targetLatLng: any, targetZoom: number 
   })
 }
 
+// Carga el catálogo de tipos de parada si aún no está (reutilizado por onMounted y onRowClick)
+const asegurarTiposParada = async () => {
+  if (tiposParada.value.length === 0) {
+    try { tiposParada.value = await fetchTiposParadaApi() }
+    catch (e) { console.error('Error al obtener tipos de parada:', e) }
+  }
+}
+
 const onRowClick = async (ruta: Ruta) => {
   if (selectedRuta.value?.id_ruta === ruta.id_ruta) return // Toggle o no volver a cargar
   selectedRuta.value = ruta
@@ -223,15 +232,22 @@ const onRowClick = async (ruta: Ruta) => {
   clearMap()
   
   try {
-    const detalle = await fetchRutaDetallesApi(selectedGroup.value.id, ruta.id_ruta)
-    
+    const [detalle] = await Promise.all([
+      fetchRutaDetallesApi(selectedGroup.value.id, ruta.id_ruta),
+      asegurarTiposParada()
+    ])
+
     if (detalle && detalle.paradas && detalle.paradas.length > 0) {
       activeRouteColor.value = detalle.color || '#60a5fa'
-      paradasTemporales.value = detalle.paradas.map(p => ({
-        lat: parseFloat(p.lat),
-        lon: parseFloat(p.lon),
-        tipo: p.id_tipo_parada
-      }))
+      // Solo visual: normaliza Inicio/Fin al mostrar (rutas antiguas pueden traer tipos incorrectos)
+      paradasTemporales.value = normalizarExtremos(
+        detalle.paradas.map(p => ({
+          lat: parseFloat(p.lat),
+          lon: parseFloat(p.lon),
+          tipo: p.id_tipo_parada
+        })),
+        tiposParada.value
+      )
       
       // Dibujamos marcadores y pedimos rutas a DirectionsService
       redrawMarkers()
@@ -269,10 +285,7 @@ onMounted(async () => {
   window.addEventListener('click', closeAllMenus)
 
   // Cargar tipos de parada para poder mapear los marcadores
-  if (tiposParada.value.length === 0) {
-    try { tiposParada.value = await fetchTiposParadaApi() }
-    catch (e) { console.error('Error al obtener tipos de parada:', e) }
-  }
+  await asegurarTiposParada()
 
   // Usar el composable singleton — si Maps ya está cargado, resolve inmediato
   loadGoogleMaps().then(initializeMap).catch(err => {
