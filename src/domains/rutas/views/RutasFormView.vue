@@ -741,9 +741,7 @@ import {
 } from '@hugeicons/core-free-icons'
 
 import rutaBalanza from '../../../assets/ruta_balanza.png'
-import rutaFin from '../../../assets/ruta_fin.png'
 import rutaGasolinera from '../../../assets/ruta_gasolinera.png'
-import rutaInicio from '../../../assets/ruta_inicio.png'
 import rutaParqueadero from '../../../assets/ruta_parqueadero.png'
 import rutaPuntoControl from '../../../assets/ruta_punto_control.png'
 import rutaPuntoNormal from '../../../assets/ruta_punto_normal.png'
@@ -766,8 +764,9 @@ import { useToast } from 'primevue/usetoast'
 // ── Composables de rutas ─────────────────────────────────────
 import { useGoogleMaps }      from '../../../composables/useGoogleMaps'
 import { useMapSetup }         from '../../../composables/useMapSetup'
-import { useParadasManager }  from '../composables/useParadasManager'
+import { useParadasManager, RUTA_INICIO_ICON_URL, RUTA_FIN_ICON_URL }  from '../composables/useParadasManager'
 import { useRouteDrawer }     from '../composables/useRouteDrawer'
+import { resolverTiposRuta, ordenarPosiciones, normalizarExtremos } from '../utils/rutaExtremos.util'
 
 import AppModal         from '../../../components/ui/AppModal.vue'
 import AppButton        from '../../../components/ui/AppButton.vue'
@@ -1038,6 +1037,24 @@ const isEditParadaModalOpen  = ref(false)
 const editingParadaIndex     = ref<number | null>(null)
 const editingTipoParada      = ref<number | null>(null)
 
+let tiposParadaPromise: Promise<void> | null = null
+const ensureTiposParada = async (): Promise<void> => {
+  if (tiposParada.value.length > 0) return
+  if (!tiposParadaPromise) {
+    tiposParadaPromise = fetchTiposParadaApi()
+      .then(tipos => {
+        tiposParada.value = tipos
+      })
+      .catch(e => {
+        console.error('Error al obtener tipos de parada:', e)
+      })
+      .finally(() => {
+        tiposParadaPromise = null
+      })
+  }
+  await tiposParadaPromise
+}
+
 // ── Iconos y colores para tipos de parada ───────────────────
 const getTipoIconData = (nombre: string) => {
   const norm = nombre.toLowerCase().trim()
@@ -1064,8 +1081,8 @@ const getTipoIconData = (nombre: string) => {
 
 const getTipoImage = (nombre: string) => {
   const norm = nombre.toLowerCase().trim()
-  if (norm.includes('inicio') || norm.includes('start')) return rutaInicio
-  if (norm.includes('fin') || norm.includes('end')) return rutaFin
+  if (norm.includes('inicio') || norm.includes('start')) return RUTA_INICIO_ICON_URL
+  if (norm.includes('fin') || norm.includes('end')) return RUTA_FIN_ICON_URL
   if (norm.includes('gasolinera') || norm.includes('gasolineria') || norm.includes('fuel')) return rutaGasolinera
   if (norm.includes('parqueadero') || norm.includes('parking')) return rutaParqueadero
   if (norm.includes('balanza') || norm.includes('escala') || norm.includes('weight')) return rutaBalanza
@@ -1097,10 +1114,7 @@ const {
       return
     }
 
-    if (tiposParada.value.length === 0) {
-      try   { tiposParada.value = await fetchTiposParadaApi() }
-      catch (e) { console.error('Error fetching tipos parada', e) }
-    }
+    await ensureTiposParada()
     selectedParadaIndex.value = idx
     cancelRangeSelection()
     editingParadaIndex.value = idx
@@ -1141,6 +1155,11 @@ const showModalMessage = (text: string, type: 'success' | 'error' | 'warning' = 
   }
 }
 
+const normalizarParadasYRedibujar = () => {
+  paradasTemporales.value = normalizarExtremos(paradasTemporales.value, tiposParada.value)
+  redrawMarkers()
+}
+
 
 
 
@@ -1158,16 +1177,10 @@ const handleMapInit = (googleMapsApi: any) => {
 
     selectedParadaIndex.value = null
 
-    // Obtener tipo "Normal" o por defecto (evitando modal continuo)
-    const tipoNormal = tiposParada.value.find(t => {
-      const n = t.nombre.toLowerCase()
-      return n.includes('normal') || n.includes('apoyo') || n.includes('paso') || n.includes('punto')
-    })?.id_tipo ?? tiposParada.value.find(t => {
-      const n = t.nombre.toLowerCase()
-      return !n.includes('inicio') && !n.includes('fin')
-    })?.id_tipo ?? 8
+    const { normal: tipoNormal } = resolverTiposRuta(tiposParada.value)
 
-    insertParada(lat, lng, tipoNormal, insertionIndex)
+    insertParada(lat, lng, tipoNormal, insertionIndex, undefined, false)
+    normalizarParadasYRedibujar()
     recalculateFromIndex(insertionIndex, paradasTemporales.value, routeColor.value, isGpsRoute.value)
   })
 
@@ -1216,7 +1229,10 @@ const loadRouteData = async (id_ruta: string) => {
   if (!selectedGroup.value?.id) return
   isSubmitting.value = true
   try {
-    const detalle = await fetchRutaDetallesApi(selectedGroup.value.id, id_ruta)
+    const [detalle] = await Promise.all([
+      fetchRutaDetallesApi(selectedGroup.value.id, id_ruta),
+      ensureTiposParada()
+    ])
     if (!detalle) return
 
     isEditMode.value    = true
@@ -1238,11 +1254,12 @@ const loadRouteData = async (id_ruta: string) => {
     }
 
     if (detalle.paradas) {
-      paradasTemporales.value = detalle.paradas.map(p => ({
+      const paradasCargadas = detalle.paradas.map(p => ({
         lat:  parseFloat(p.lat),
         lon:  parseFloat(p.lon),
         tipo: p.id_tipo_parada
       }))
+      paradasTemporales.value = normalizarExtremos(paradasCargadas, tiposParada.value)
     }
 
     // Solo dibujar si el mapa ya está listo; si no, handleMapInit lo hará
@@ -1266,12 +1283,13 @@ const startAddingParadas = async () => {
   isAddingParadas.value       = true
   isFormHiddenDuringMap.value = true
 
-  if (tiposParada.value.length === 0) {
-    try   { tiposParada.value = await fetchTiposParadaApi() }
-    catch (e) { console.error('Error fetching tipos parada', e) }
-  }
+  await ensureTiposParada()
 
-  redrawMarkers() // clearMarkers() ya es llamado internamente por redrawMarkers
+  if (paradasTemporales.value.length > 0) {
+    normalizarParadasYRedibujar()
+  } else {
+    redrawMarkers() // clearMarkers() ya es llamado internamente por redrawMarkers
+  }
 
   if (paradasTemporales.value.length >= 2) {
     recalculateFromIndex(0, paradasTemporales.value, routeColor.value, isGpsRoute.value)
@@ -1288,6 +1306,17 @@ const saveRuta = async () => {
   clearErrors()
   modalMessage.value = null
 
+  await ensureTiposParada()
+  if (paradasTemporales.value.length > 0) {
+    paradasTemporales.value = normalizarExtremos(paradasTemporales.value, tiposParada.value)
+  }
+
+  const paradasPayload: ParadaPayload[] = paradasTemporales.value.map(({ lat, lon, tipo }) => ({
+    lat,
+    lon,
+    tipo
+  }))
+
   const idGrupo = selectedGroup.value?.id?.trim() || ''
   
   const payload = isEditMode.value && editingRutaId.value
@@ -1300,7 +1329,7 @@ const saveRuta = async () => {
         optimizar:   formData.value.optimizar,
         descripcion_punto_inicial: formData.value.descripcion_punto_inicial || '',
         descripcion_punto_final:   formData.value.descripcion_punto_final || '',
-        paradas:     paradasTemporales.value
+        paradas:     paradasPayload
       }
     : {
         id_grupo:    idGrupo,
@@ -1310,7 +1339,7 @@ const saveRuta = async () => {
         optimizar:   formData.value.optimizar,
         descripcion_punto_inicial: formData.value.descripcion_punto_inicial || '',
         descripcion_punto_final:   formData.value.descripcion_punto_final || '',
-        paradas:     paradasTemporales.value
+        paradas:     paradasPayload
       }
 
   if (!validate(payload, 'rutas-form')) {
@@ -1369,8 +1398,11 @@ const confirmParada = () => {
     currentParadaCoords.value.lat,
     currentParadaCoords.value.lon,
     selectedTipoParada.value,
-    insertionIndex
+    insertionIndex,
+    undefined,
+    false
   )
+  normalizarParadasYRedibujar()
   recalculateFromIndex(insertionIndex, paradasTemporales.value, routeColor.value, isGpsRoute.value)
 
   isTipoModalOpen.value    = false
@@ -1476,38 +1508,15 @@ const onRangeDelete = (startIndex: number, endIndex: number) => {
   const to = Math.min(paradasTemporales.value.length - 1, Math.max(startIndex, endIndex))
   if (from > to || paradasTemporales.value.length === 0) return
 
-  const totalAntes = paradasTemporales.value.length
-  const primerElementoTipo = paradasTemporales.value[0]?.tipo ?? null
-  const ultimoElementoTipo = paradasTemporales.value[totalAntes - 1]?.tipo ?? null
-
-  const eraInicio = from === 0
-  const eraFin = to >= totalAntes - 1
-
-  const { from: realIndex, count } = deleteParadasRange(from, to)
+  const { from: realIndex, count } = deleteParadasRange(from, to, false)
   if (realIndex === -1 || count === 0) return
 
   // Limpiar selecciones
   selectedParadaIndex.value = null
   cancelRangeSelection()
 
-  // Si se eliminó el punto de inicio o fin, heredar el tipo especial
-  if (paradasTemporales.value.length > 0) {
-    if (eraInicio && primerElementoTipo !== null) {
-      const nuevoPrimero = paradasTemporales.value[0]
-      if (nuevoPrimero) {
-        nuevoPrimero.tipo = primerElementoTipo
-        updateParadaTipo(0, primerElementoTipo)
-      }
-    }
-    if (eraFin && ultimoElementoTipo !== null) {
-      const nuevoUltimoIndex = paradasTemporales.value.length - 1
-      const nuevoUltimo = paradasTemporales.value[nuevoUltimoIndex]
-      if (nuevoUltimo) {
-        nuevoUltimo.tipo = ultimoElementoTipo
-        updateParadaTipo(nuevoUltimoIndex, ultimoElementoTipo)
-      }
-    }
-  }
+  // Garantizar invariante de Inicio/Fin y redibujar una sola vez
+  normalizarParadasYRedibujar()
 
   // Actualizar la polilínea inmediatamente
   if (paradasTemporales.value.length < 2) {
@@ -1520,13 +1529,8 @@ const onRangeDelete = (startIndex: number, endIndex: number) => {
 }
 
 const onParadaDelete = (index: number) => {
-  // Capturar tipo y posición ANTES de eliminar (operación síncrona, sin coste)
-  const deletedParada = paradasTemporales.value[index]
-  const deletedTipo   = deletedParada?.tipo ?? null
-  const totalAntes    = paradasTemporales.value.length
-
   // Borrado quirúrgico del marcador O(1)
-  const realIndex = deleteParada(index)
+  const realIndex = deleteParada(index, false)
   if (realIndex === -1) return
 
   // Actualizar índice seleccionado
@@ -1536,30 +1540,8 @@ const onParadaDelete = (index: number) => {
     selectedParadaIndex.value--
   }
 
-  // Si la parada eliminada era inicio o fin, heredar el tipo actualizando únicamente ese marcador específico
-  if (deletedTipo !== null && paradasTemporales.value.length > 0) {
-    const tipoNombre = tiposParada.value.find(t => t.id_tipo === deletedTipo)?.nombre?.toLowerCase() ?? ''
-
-    const eraInicio = tipoNombre.includes('inicio') || tipoNombre.includes('start')
-    const eraFin    = tipoNombre.includes('fin')    || tipoNombre.includes('end')
-
-    if (eraInicio && (realIndex === 0 || index === 0)) {
-      const nuevoPrimero = paradasTemporales.value[0]
-      if (nuevoPrimero) {
-        nuevoPrimero.tipo = deletedTipo
-        updateParadaTipo(0, deletedTipo)
-      }
-    }
-
-    if (eraFin && (realIndex >= totalAntes - 1 || index >= totalAntes - 1)) {
-      const nuevoUltimoIndex = paradasTemporales.value.length - 1
-      const nuevoUltimo = paradasTemporales.value[nuevoUltimoIndex]
-      if (nuevoUltimo) {
-        nuevoUltimo.tipo = deletedTipo
-        updateParadaTipo(nuevoUltimoIndex, deletedTipo)
-      }
-    }
-  }
+  // Garantizar invariante de Inicio/Fin y redibujar una sola vez
+  normalizarParadasYRedibujar()
 
   // Actualizar la polilínea inmediatamente con setPath() (ultra rápido)
   recalculateFromIndex(realIndex, paradasTemporales.value, routeColor.value, isGpsRoute.value, true)
@@ -1576,7 +1558,8 @@ const clearParadasTemporales = () => {
 const selectAndSaveTipoParada = (idTipo: number) => {
   if (editingParadaIndex.value === null) return
   editingTipoParada.value = idTipo
-  updateParadaTipo(editingParadaIndex.value, idTipo)
+  updateParadaTipo(editingParadaIndex.value, idTipo, false)
+  normalizarParadasYRedibujar()
   recalculateFromIndex(editingParadaIndex.value, paradasTemporales.value, routeColor.value, isGpsRoute.value)
   isEditParadaModalOpen.value = false
   editingParadaIndex.value    = null
@@ -1585,7 +1568,8 @@ const selectAndSaveTipoParada = (idTipo: number) => {
 
 const saveEditingParada = () => {
   if (editingParadaIndex.value === null || editingTipoParada.value === null) return
-  updateParadaTipo(editingParadaIndex.value, editingTipoParada.value)
+  updateParadaTipo(editingParadaIndex.value, editingTipoParada.value, false)
+  normalizarParadasYRedibujar()
   recalculateFromIndex(editingParadaIndex.value, paradasTemporales.value, routeColor.value, isGpsRoute.value)
   isEditParadaModalOpen.value = false
   editingParadaIndex.value    = null
@@ -1617,48 +1601,31 @@ const procesarPosicionesGps = async (posiciones: any[]) => {
   if (!Array.isArray(posiciones) || posiciones.length === 0) return
 
   // Cargar tipos de parada si aún no están disponibles
-  if (tiposParada.value.length === 0) {
-    try { tiposParada.value = await fetchTiposParadaApi() }
-    catch (e) { console.error('Error al obtener tipos de parada:', e) }
-  }
+  await ensureTiposParada()
 
-  const tipoInicio = tiposParada.value.find(t => t.nombre.toLowerCase().includes('inicio'))?.id_tipo ?? 6
-  const tipoFin = tiposParada.value.find(t => t.nombre.toLowerCase().includes('fin'))?.id_tipo ?? 7
-  const tipoIntermedio = tiposParada.value.find(t => {
-    const n = t.nombre.toLowerCase()
-    return n.includes('apoyo') || n.includes('normal') || n.includes('control') || n.includes('paso') || n.includes('punto')
-  })?.id_tipo ?? tiposParada.value.find(t => t.id_tipo !== tipoInicio && t.id_tipo !== tipoFin)?.id_tipo ?? 8
+  const { normal: tipoNormal } = resolverTiposRuta(tiposParada.value)
+  const posicionesOrdenadas = ordenarPosiciones(posiciones)
 
-  const primera = posiciones[0]
-  const ultima  = posiciones[posiciones.length - 1]
+  const paradasCrudas = posicionesOrdenadas
+    .map(pos => ({
+      lat: parseFloat(pos.lat),
+      lon: parseFloat(pos.lon),
+      tipo: tipoNormal,
+      fecha: pos.time_fx || pos.server_time
+    }))
+    .filter(p => Number.isFinite(p.lat) && Number.isFinite(p.lon))
 
-  const nuevasParadas = []
-  nuevasParadas.push({ lat: parseFloat(primera.lat), lon: parseFloat(primera.lon), tipo: tipoInicio, fecha: primera.server_time })
-
-  // Mapear todos los puntos intermedios reales del GPS
-  if (posiciones.length > 2) {
-    for (let i = 1; i < posiciones.length - 1; i++) {
-      const pos = posiciones[i]
-      nuevasParadas.push({ lat: parseFloat(pos.lat), lon: parseFloat(pos.lon), tipo: tipoIntermedio, fecha: pos.server_time })
-    }
-  }
-
-  if (posiciones.length > 1) {
-    nuevasParadas.push({ lat: parseFloat(ultima.lat), lon: parseFloat(ultima.lon), tipo: tipoFin, fecha: ultima.server_time })
-  }
+  if (paradasCrudas.length === 0) return
 
   isGpsReconstructed.value = true
-  paradasTemporales.value = nuevasParadas
+  paradasTemporales.value = normalizarExtremos(paradasCrudas, tiposParada.value)
 
   if (map.value) {
     redrawMarkers()
     if (paradasTemporales.value.length >= 2) {
       drawFullRoute(paradasTemporales.value, routeColor.value, isGpsRoute.value)
     }
-    // Encuadrar el mapa con el trayecto completo del GPS
-    const limites = new (window as any).google.maps.LatLngBounds()
-    posiciones.forEach((p: any) => limites.extend({ lat: parseFloat(p.lat), lng: parseFloat(p.lon) }))
-    map.value.fitBounds(limites)
+    fitMapToParadas()
   }
 }
 
@@ -1696,6 +1663,7 @@ const handleKeyUp = (e: KeyboardEvent) => {
 onMounted(() => {
   loadModuleMessages('rutas')
   startDarkModeObserver()
+  void ensureTiposParada()
 
   window.addEventListener('keydown', handleKeyDown)
   window.addEventListener('keyup', handleKeyUp)
