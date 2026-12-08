@@ -2,26 +2,84 @@ import { ref, shallowRef, watch, onUnmounted } from 'vue'
 import type { Ref } from 'vue'
 import type { ParadaPayload, TipoParada } from '../types/ruta'
 import { agruparParadasPorZoom, RADIO_AGRUPACION_PX } from '../utils/rutasCluster.util'
+import { resolverTiposRuta, type TiposRutaResueltos } from '../utils/rutaExtremos.util'
 
 import rutaBalanza from '../../../assets/ruta_balanza.png'
-import rutaFin from '../../../assets/ruta_fin.png'
 import rutaGasolinera from '../../../assets/ruta_gasolinera.png'
-import rutaInicio from '../../../assets/ruta_inicio.png'
 import rutaParqueadero from '../../../assets/ruta_parqueadero.png'
 import rutaPuntoControl from '../../../assets/ruta_punto_control.png'
 import rutaPuntoNormal from '../../../assets/ruta_punto_normal.png'
 
+// Íconos SVG de Inicio (verde) y Fin (rojo) con contraste WCAG AA sobre mapa claro, oscuro y satélite (REQ-4).
+// Se definen aquí en lugar de sobrescribir los PNG compartidos con TrackingView.
+const buildExtremoSvgUrl = (label: string, fill: string, stroke: string): string => {
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">` +
+    `<defs><filter id="s" x="-20%" y="-20%" width="140%" height="140%">` +
+    `<feDropShadow dx="0" dy="2" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.45"/>` +
+    `</filter></defs>` +
+    `<g filter="url(#s)">` +
+    `<line x1="32" y1="30" x2="32" y2="57" stroke="${stroke}" stroke-width="5" stroke-linecap="round"/>` +
+    `<line x1="32" y1="30" x2="32" y2="57" stroke="${fill}" stroke-width="3" stroke-linecap="round"/>` +
+    `<circle cx="32" cy="57" r="4.2" fill="${fill}" stroke="${stroke}" stroke-width="2"/>` +
+    `<path d="M8 10 H56 Q50 20 56 30 H8 Q14 20 8 10 Z" fill="${fill}" stroke="${stroke}" stroke-width="2" stroke-linejoin="round"/>` +
+    `<text x="32" y="23.5" text-anchor="middle" fill="#ffffff" font-family="Inter, Arial, sans-serif" font-size="11.5" font-weight="900" letter-spacing="0.4">${label}</text>` +
+    `</g></svg>`
+  return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`
+}
+
+export const RUTA_INICIO_ICON_URL = buildExtremoSvgUrl('INICIO', '#15803d', '#ffffff')
+export const RUTA_FIN_ICON_URL = buildExtremoSvgUrl('FIN', '#dc2626', '#ffffff')
+
 // ── Helpers de geometría y tipos ──────────────────────────────
 
-const getIconUrl = (tipoId: number): string => {
+const Z_INDEX_INICIO = 1_000_002
+const Z_INDEX_FIN = 1_000_001
+const Z_INDEX_ESPECIAL_BASE = 100_000
+const Z_INDEX_NORMAL_BASE = 1_000
+
+const escapeHtml = (texto: string): string =>
+  texto
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+
+const normalizarNombre = (nombre: string): string =>
+  nombre
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
+
+const getIconUrl = (
+  tipoId: number,
+  tiposResueltos: TiposRutaResueltos,
+  tiposCatalogo: TipoParada[]
+): string => {
+  if (tipoId === tiposResueltos.inicio) return RUTA_INICIO_ICON_URL
+  if (tipoId === tiposResueltos.fin) return RUTA_FIN_ICON_URL
+  if (tipoId === tiposResueltos.normal) return rutaPuntoNormal
+
+  const tipoCatalogo = tiposCatalogo.find(t => t.id_tipo === tipoId)
+  if (tipoCatalogo?.nombre) {
+    const norm = normalizarNombre(tipoCatalogo.nombre)
+    if (norm.includes('gasolinera') || norm.includes('gasolineria') || norm.includes('fuel')) return rutaGasolinera
+    if (norm.includes('parqueadero') || norm.includes('parking')) return rutaParqueadero
+    if (norm.includes('balanza') || norm.includes('escala') || norm.includes('weight')) return rutaBalanza
+    if (norm.includes('control') || norm.includes('checkpoint')) return rutaPuntoControl
+    if (norm.includes('inicio') || norm.includes('inicial') || /\bstart\b/.test(norm)) return RUTA_INICIO_ICON_URL
+    if (/\bfin\b/.test(norm) || /\bfinal\b/.test(norm) || /\bend\b/.test(norm)) return RUTA_FIN_ICON_URL
+  }
+
   switch (tipoId) {
     case 1: return rutaPuntoNormal
     case 2: return rutaGasolinera
     case 3: return rutaParqueadero
     case 4: return rutaBalanza
     case 5: return rutaPuntoControl
-    case 6: return rutaInicio
-    case 7: return rutaFin
+    case 6: return RUTA_INICIO_ICON_URL
+    case 7: return RUTA_FIN_ICON_URL
     default: return rutaPuntoNormal
   }
 }
@@ -191,36 +249,60 @@ export function useParadasManager(
   // ── Marcadores ────────────────────────────────────────────
 
   /** Agrega un marcador al mapa para una parada concreta */
-  const addMarker = (lat: number, lon: number, tipoNombre: string, index: number, tipoId: number, fecha?: string, offsetX: number = 0) => {
+  const addMarker = (
+    lat: number,
+    lon: number,
+    tipoNombre: string,
+    index: number,
+    tipoId: number,
+    fecha?: string,
+    offsetX: number = 0,
+    tiposResueltosParam?: TiposRutaResueltos
+  ) => {
     if (!map.value || !(window as any).google) return null
 
-    const color    = routeColor.value || '#3b82f6'
-    const isNormal = tipoId === 1
+    const tiposResueltos = tiposResueltosParam ?? resolverTiposRuta(tiposParada.value)
+    const color = routeColor.value || '#3b82f6'
+    const isInicio = tipoId === tiposResueltos.inicio
+    const isFin = tipoId === tiposResueltos.fin
+    const isNormal = tipoId === tiposResueltos.normal
+    const isExtremo = isInicio || isFin
     const currentMap = map.value
 
-    const placeholderUrl = createPlaceholderIcon(color, isNormal)
+    const placeholderColor = isInicio ? '#15803d' : isFin ? '#dc2626' : color
+    const iconUrl = getIconUrl(tipoId, tiposResueltos, tiposParada.value)
+    const initialIconUrl = isExtremo ? iconUrl : createPlaceholderIcon(placeholderColor, isNormal)
     // offsetX separa visualmente inicio y fin cuando caen en el mismo punto (rutas circulares)
     const anchorPoint = isNormal
       ? new (window as any).google.maps.Point(32, 32)
       : new (window as any).google.maps.Point(32 + offsetX, 60)
+
+    const zIndex = isInicio
+      ? Z_INDEX_INICIO
+      : isFin
+        ? Z_INDEX_FIN
+        : isNormal
+          ? Z_INDEX_NORMAL_BASE + index
+          : Z_INDEX_ESPECIAL_BASE + index
 
     const marker = new (window as any).google.maps.Marker({
       position: { lat, lng: lon },
       map: currentMap,
       title: tipoNombre,
       draggable: true,
-      zIndex: 1000 + index,
+      zIndex,
+      ...(isExtremo ? { optimized: false } : {}),
       clickable: true,
-      icon: placeholderUrl
+      icon: initialIconUrl
         ? {
-            url: placeholderUrl,
+            url: initialIconUrl,
             scaledSize: new (window as any).google.maps.Size(64, 64),
             anchor: anchorPoint
           }
         : {
             path: (window as any).google.maps.SymbolPath.CIRCLE,
             scale: isNormal ? 8 : 13,
-            fillColor: color || '#3b82f6',
+            fillColor: placeholderColor || '#3b82f6',
             fillOpacity: 1,
             strokeWeight: 0
           }
@@ -228,16 +310,18 @@ export function useParadasManager(
 
     ;(marker as any)._originalIndex = index
 
-    const cancelIconLoad = createCircularIcon(getIconUrl(tipoId), color, isNormal, (dataUrl) => {
-      try {
-        marker.setIcon({
-          url: dataUrl,
-          scaledSize: new (window as any).google.maps.Size(64, 64),
-          anchor: anchorPoint
-        })
-      } catch (_) {}
-    })
-    paradaIconCancellers.value.push(cancelIconLoad)
+    if (!isExtremo) {
+      const cancelIconLoad = createCircularIcon(iconUrl, placeholderColor, isNormal, (dataUrl) => {
+        try {
+          marker.setIcon({
+            url: dataUrl,
+            scaledSize: new (window as any).google.maps.Size(64, 64),
+            anchor: anchorPoint
+          })
+        } catch (_) {}
+      })
+      paradaIconCancellers.value.push(cancelIconLoad)
+    }
 
     // Listener de hover usando InfoWindow compartido y notificación de hover
     marker.addListener('mouseover', () => {
@@ -245,12 +329,14 @@ export function useParadasManager(
       if (currentIdx !== -1 && currentIdx < paradasTemporales.value.length) {
         if (onMarkerHover) onMarkerHover(currentIdx)
         const parada = paradasTemporales.value[currentIdx]
-        const name = tiposParada.value.find(t => t.id_tipo === parada?.tipo)?.nombre || tipoNombre || 'Parada'
+        const rawName = tiposParada.value.find(t => t.id_tipo === parada?.tipo)?.nombre || tipoNombre || 'Parada'
+        const name = escapeHtml(rawName)
+        const fechaEscaped = fecha ? escapeHtml(formatFecha(fecha)) : ''
         let contentString = `<div style="background: #ffffff; border-radius: 10px; padding: 8px 14px; text-align: center; font-family: 'Inter', sans-serif; min-width: 140px; box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);">`
         contentString += `<div style="font-size: 10px; font-weight: 800; color: #3b82f6; text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 2px;">Parada ${currentIdx + 1}</div>`
-        contentString += `<div style="font-size: 13px; font-weight: 800; color: #1e293b; text-transform: uppercase; letter-spacing: 0.05em;${fecha ? ' margin-bottom: 2px;' : ''}">${name}</div>`
-        if (fecha) {
-          contentString += `<div style="font-size: 11px; color: #64748b; font-weight: 500; letter-spacing: 0.02em;">${formatFecha(fecha)}</div>`
+        contentString += `<div style="font-size: 13px; font-weight: 800; color: #1e293b; text-transform: uppercase; letter-spacing: 0.05em;${fechaEscaped ? ' margin-bottom: 2px;' : ''}">${name}</div>`
+        if (fechaEscaped) {
+          contentString += `<div style="font-size: 11px; color: #64748b; font-weight: 500; letter-spacing: 0.02em;">${fechaEscaped}</div>`
         }
         contentString += `</div>`
 
@@ -335,7 +421,13 @@ export function useParadasManager(
     }
 
     const zoom = map.value.getZoom() || 13
-    const visibles = agruparParadasPorZoom(paradasTemporales.value, zoom, RADIO_AGRUPACION_PX)
+    const tiposResueltos = resolverTiposRuta(tiposParada.value)
+    const visibles = agruparParadasPorZoom(
+      paradasTemporales.value,
+      zoom,
+      RADIO_AGRUPACION_PX,
+      tiposResueltos
+    )
 
     clearMarkers()
 
@@ -360,7 +452,16 @@ export function useParadasManager(
         if (item.index === 0) offsetX = 18       // inicio queda a la izquierda
         else if (item.index === lastIndex) offsetX = -18 // fin queda a la derecha
       }
-      const m = addMarker(item.parada.lat, item.parada.lon, nombre, item.index, item.parada.tipo, item.parada.fecha, offsetX)
+      const m = addMarker(
+        item.parada.lat,
+        item.parada.lon,
+        nombre,
+        item.index,
+        item.parada.tipo,
+        item.parada.fecha,
+        offsetX,
+        tiposResueltos
+      )
       if (m) {
         ;(m as any)._originalIndex = item.index
         newMarkers.push(m)
@@ -408,11 +509,12 @@ export function useParadasManager(
     lon: number,
     tipo: number,
     insertionIndex: number,
-    fecha?: string
+    fecha?: string,
+    shouldRedraw: boolean = true
   ): number => {
     const newParada: ParadaPayload & { fecha?: string } = { lat, lon, tipo, fecha }
     paradasTemporales.value.splice(insertionIndex, 0, newParada)
-    updateMarkersForZoom()
+    if (shouldRedraw) updateMarkersForZoom()
     return insertionIndex
   }
 
@@ -431,7 +533,7 @@ export function useParadasManager(
   /**
    * Elimina una parada por índice y refresca la agrupación.
    */
-  const deleteParada = (index: number): number => {
+  const deleteParada = (index: number, shouldRedraw: boolean = true): number => {
     if (index < 0 || index >= paradasTemporales.value.length) return -1
 
     const paradaToDelete = paradasTemporales.value[index]
@@ -467,7 +569,7 @@ export function useParadasManager(
     }
 
     // 3. Actualizar marcadores con agrupación
-    updateMarkersForZoom()
+    if (shouldRedraw) updateMarkersForZoom()
 
     // 4. Quitar el spinner
     if (spinner) {
@@ -482,24 +584,28 @@ export function useParadasManager(
   /**
    * Elimina un rango continuo de paradas y refresca los marcadores agrupados.
    */
-  const deleteParadasRange = (startIndex: number, endIndex: number): { from: number; count: number } => {
+  const deleteParadasRange = (
+    startIndex: number,
+    endIndex: number,
+    shouldRedraw: boolean = true
+  ): { from: number; count: number } => {
     const from = Math.max(0, Math.min(startIndex, endIndex))
     const to = Math.min(paradasTemporales.value.length - 1, Math.max(startIndex, endIndex))
     if (from > to || paradasTemporales.value.length === 0) return { from: -1, count: 0 }
 
     const count = to - from + 1
     paradasTemporales.value.splice(from, count)
-    updateMarkersForZoom()
+    if (shouldRedraw) updateMarkersForZoom()
 
     return { from, count }
   }
 
   /** Actualiza el tipo de una parada existente */
-  const updateParadaTipo = (index: number, tipo: number) => {
+  const updateParadaTipo = (index: number, tipo: number, shouldRedraw: boolean = true) => {
     const parada = paradasTemporales.value[index]
     if (!parada) return
     parada.tipo = tipo
-    updateMarkersForZoom()
+    if (shouldRedraw) updateMarkersForZoom()
   }
 
   onUnmounted(() => {

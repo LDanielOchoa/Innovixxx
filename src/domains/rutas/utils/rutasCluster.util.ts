@@ -1,4 +1,5 @@
 import type { ParadaPayload } from '../types/ruta'
+import { TIPO_PARADA_FALLBACK, type TiposRutaResueltos } from './rutaExtremos.util'
 
 export interface ParadaVisibleItem {
   parada: ParadaPayload & { fecha?: string }
@@ -11,12 +12,13 @@ export const RADIO_AGRUPACION_PX = 50
 
 /**
  * Agrupa las paradas según la escala de zoom y proximidad en píxeles de pantalla (Web Mercator).
- * Garantiza que el punto inicial y final siempre permanezcan visibles.
+ * Garantiza que el punto inicial, el punto final y los tipos no normales siempre permanezcan visibles.
  */
 export function agruparParadasPorZoom(
   paradas: Array<ParadaPayload & { fecha?: string }>,
   zoom: number,
-  radioPx: number = RADIO_AGRUPACION_PX
+  radioPx: number = RADIO_AGRUPACION_PX,
+  tiposResueltos: Readonly<TiposRutaResueltos> = TIPO_PARADA_FALLBACK
 ): ParadaVisibleItem[] {
   if (!paradas || paradas.length === 0) return []
 
@@ -32,6 +34,8 @@ export function agruparParadasPorZoom(
 
   const escala = Math.pow(2, zoom)
   const total = paradas.length
+  const { inicio, fin, normal } = tiposResueltos
+  const radioPxSq = radioPx * radioPx
 
   const puntosProyectados = paradas.map((p, index) => {
     const latitudAjustada = Math.max(-85, Math.min(85, p.lat))
@@ -40,7 +44,8 @@ export function agruparParadasPorZoom(
     const y = (0.5 - Math.log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI)) * 256 * escala
     const isFirst = index === 0
     const isLast = index === total - 1
-    const esEspecial = isFirst || isLast || (p.tipo !== 1 && p.tipo !== 8)
+    const esExtremo = isFirst || isLast || p.tipo === inicio || p.tipo === fin
+    const esEspecial = esExtremo || p.tipo !== normal
 
     return {
       item: {
@@ -58,7 +63,7 @@ export function agruparParadasPorZoom(
 
   const visibles: ParadaVisibleItem[] = []
 
-  // Preservar puntos prioritarios (Inicio, Fin y paradas con tipos específicos)
+  // Preservar puntos prioritarios (Inicio, Fin y paradas con tipos específicos fuera del clúster)
   puntosProyectados.forEach(punto => {
     if (punto.esEspecial) {
       punto.visitado = true
@@ -66,7 +71,7 @@ export function agruparParadasPorZoom(
     }
   })
 
-  // Agrupar puntos intermedios según el radio de píxeles
+  // Agrupar puntos intermedios normales según el radio de píxeles
   for (let i = 0; i < puntosProyectados.length; i++) {
     if (puntosProyectados[i].visitado) continue
     puntosProyectados[i].visitado = true
@@ -78,9 +83,8 @@ export function agruparParadasPorZoom(
 
       const dx = puntosProyectados[i].x - puntosProyectados[j].x
       const dy = puntosProyectados[i].y - puntosProyectados[j].y
-      const distancia = Math.sqrt(dx * dx + dy * dy)
 
-      if (distancia <= radioPx) {
+      if (dx * dx + dy * dy <= radioPxSq) {
         puntosProyectados[j].visitado = true
       }
     }
