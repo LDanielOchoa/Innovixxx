@@ -741,7 +741,9 @@ import {
 } from '@hugeicons/core-free-icons'
 
 import rutaBalanza from '../../../assets/ruta_balanza.png'
+import rutaFin from '../../../assets/ruta_fin.png'
 import rutaGasolinera from '../../../assets/ruta_gasolinera.png'
+import rutaInicio from '../../../assets/ruta_inicio.png'
 import rutaParqueadero from '../../../assets/ruta_parqueadero.png'
 import rutaPuntoControl from '../../../assets/ruta_punto_control.png'
 import rutaPuntoNormal from '../../../assets/ruta_punto_normal.png'
@@ -764,7 +766,7 @@ import { useToast } from 'primevue/usetoast'
 // ── Composables de rutas ─────────────────────────────────────
 import { useGoogleMaps }      from '../../../composables/useGoogleMaps'
 import { useMapSetup }         from '../../../composables/useMapSetup'
-import { useParadasManager, RUTA_INICIO_ICON_URL, RUTA_FIN_ICON_URL }  from '../composables/useParadasManager'
+import { useParadasManager }  from '../composables/useParadasManager'
 import { useRouteDrawer }     from '../composables/useRouteDrawer'
 import { resolverTiposRuta, ordenarPosiciones, normalizarExtremos } from '../utils/rutaExtremos.util'
 
@@ -1081,8 +1083,8 @@ const getTipoIconData = (nombre: string) => {
 
 const getTipoImage = (nombre: string) => {
   const norm = nombre.toLowerCase().trim()
-  if (norm.includes('inicio') || norm.includes('start')) return RUTA_INICIO_ICON_URL
-  if (norm.includes('fin') || norm.includes('end')) return RUTA_FIN_ICON_URL
+  if (norm.includes('inicio') || norm.includes('start')) return rutaInicio
+  if (norm.includes('fin') || norm.includes('end')) return rutaFin
   if (norm.includes('gasolinera') || norm.includes('gasolineria') || norm.includes('fuel')) return rutaGasolinera
   if (norm.includes('parqueadero') || norm.includes('parking')) return rutaParqueadero
   if (norm.includes('balanza') || norm.includes('escala') || norm.includes('weight')) return rutaBalanza

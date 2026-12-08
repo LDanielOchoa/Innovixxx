@@ -5,31 +5,12 @@ import { agruparParadasPorZoom, RADIO_AGRUPACION_PX } from '../utils/rutasCluste
 import { resolverTiposRuta, type TiposRutaResueltos } from '../utils/rutaExtremos.util'
 
 import rutaBalanza from '../../../assets/ruta_balanza.png'
+import rutaFin from '../../../assets/ruta_fin.png'
 import rutaGasolinera from '../../../assets/ruta_gasolinera.png'
+import rutaInicio from '../../../assets/ruta_inicio.png'
 import rutaParqueadero from '../../../assets/ruta_parqueadero.png'
 import rutaPuntoControl from '../../../assets/ruta_punto_control.png'
 import rutaPuntoNormal from '../../../assets/ruta_punto_normal.png'
-
-// Íconos SVG de Inicio (verde) y Fin (rojo) con contraste WCAG AA sobre mapa claro, oscuro y satélite (REQ-4).
-// Se definen aquí en lugar de sobrescribir los PNG compartidos con TrackingView.
-const buildExtremoSvgUrl = (label: string, fill: string, stroke: string): string => {
-  const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">` +
-    `<defs><filter id="s" x="-20%" y="-20%" width="140%" height="140%">` +
-    `<feDropShadow dx="0" dy="2" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.45"/>` +
-    `</filter></defs>` +
-    `<g filter="url(#s)">` +
-    `<line x1="32" y1="30" x2="32" y2="57" stroke="${stroke}" stroke-width="5" stroke-linecap="round"/>` +
-    `<line x1="32" y1="30" x2="32" y2="57" stroke="${fill}" stroke-width="3" stroke-linecap="round"/>` +
-    `<circle cx="32" cy="57" r="4.2" fill="${fill}" stroke="${stroke}" stroke-width="2"/>` +
-    `<path d="M8 10 H56 Q50 20 56 30 H8 Q14 20 8 10 Z" fill="${fill}" stroke="${stroke}" stroke-width="2" stroke-linejoin="round"/>` +
-    `<text x="32" y="23.5" text-anchor="middle" fill="#ffffff" font-family="Inter, Arial, sans-serif" font-size="11.5" font-weight="900" letter-spacing="0.4">${label}</text>` +
-    `</g></svg>`
-  return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`
-}
-
-export const RUTA_INICIO_ICON_URL = buildExtremoSvgUrl('INICIO', '#15803d', '#ffffff')
-export const RUTA_FIN_ICON_URL = buildExtremoSvgUrl('FIN', '#dc2626', '#ffffff')
 
 // ── Helpers de geometría y tipos ──────────────────────────────
 
@@ -57,8 +38,8 @@ const getIconUrl = (
   tiposResueltos: TiposRutaResueltos,
   tiposCatalogo: TipoParada[]
 ): string => {
-  if (tipoId === tiposResueltos.inicio) return RUTA_INICIO_ICON_URL
-  if (tipoId === tiposResueltos.fin) return RUTA_FIN_ICON_URL
+  if (tipoId === tiposResueltos.inicio) return rutaInicio
+  if (tipoId === tiposResueltos.fin) return rutaFin
   if (tipoId === tiposResueltos.normal) return rutaPuntoNormal
 
   const tipoCatalogo = tiposCatalogo.find(t => t.id_tipo === tipoId)
@@ -68,8 +49,8 @@ const getIconUrl = (
     if (norm.includes('parqueadero') || norm.includes('parking')) return rutaParqueadero
     if (norm.includes('balanza') || norm.includes('escala') || norm.includes('weight')) return rutaBalanza
     if (norm.includes('control') || norm.includes('checkpoint')) return rutaPuntoControl
-    if (norm.includes('inicio') || norm.includes('inicial') || /\bstart\b/.test(norm)) return RUTA_INICIO_ICON_URL
-    if (/\bfin\b/.test(norm) || /\bfinal\b/.test(norm) || /\bend\b/.test(norm)) return RUTA_FIN_ICON_URL
+    if (norm.includes('inicio') || norm.includes('inicial') || /\bstart\b/.test(norm)) return rutaInicio
+    if (/\bfin\b/.test(norm) || /\bfinal\b/.test(norm) || /\bend\b/.test(norm)) return rutaFin
   }
 
   switch (tipoId) {
@@ -78,8 +59,8 @@ const getIconUrl = (
     case 3: return rutaParqueadero
     case 4: return rutaBalanza
     case 5: return rutaPuntoControl
-    case 6: return RUTA_INICIO_ICON_URL
-    case 7: return RUTA_FIN_ICON_URL
+    case 6: return rutaInicio
+    case 7: return rutaFin
     default: return rutaPuntoNormal
   }
 }
@@ -269,9 +250,7 @@ export function useParadasManager(
     const isExtremo = isInicio || isFin
     const currentMap = map.value
 
-    const placeholderColor = isInicio ? '#15803d' : isFin ? '#dc2626' : color
-    const iconUrl = getIconUrl(tipoId, tiposResueltos, tiposParada.value)
-    const initialIconUrl = isExtremo ? iconUrl : createPlaceholderIcon(placeholderColor, isNormal)
+    const placeholderUrl = createPlaceholderIcon(color, isNormal)
     // offsetX separa visualmente inicio y fin cuando caen en el mismo punto (rutas circulares)
     const anchorPoint = isNormal
       ? new (window as any).google.maps.Point(32, 32)
@@ -293,16 +272,16 @@ export function useParadasManager(
       zIndex,
       ...(isExtremo ? { optimized: false } : {}),
       clickable: true,
-      icon: initialIconUrl
+      icon: placeholderUrl
         ? {
-            url: initialIconUrl,
+            url: placeholderUrl,
             scaledSize: new (window as any).google.maps.Size(64, 64),
             anchor: anchorPoint
           }
         : {
             path: (window as any).google.maps.SymbolPath.CIRCLE,
             scale: isNormal ? 8 : 13,
-            fillColor: placeholderColor || '#3b82f6',
+            fillColor: color || '#3b82f6',
             fillOpacity: 1,
             strokeWeight: 0
           }
@@ -310,18 +289,17 @@ export function useParadasManager(
 
     ;(marker as any)._originalIndex = index
 
-    if (!isExtremo) {
-      const cancelIconLoad = createCircularIcon(iconUrl, placeholderColor, isNormal, (dataUrl) => {
-        try {
-          marker.setIcon({
-            url: dataUrl,
-            scaledSize: new (window as any).google.maps.Size(64, 64),
-            anchor: anchorPoint
-          })
-        } catch (_) {}
-      })
-      paradaIconCancellers.value.push(cancelIconLoad)
-    }
+    const iconUrl = getIconUrl(tipoId, tiposResueltos, tiposParada.value)
+    const cancelIconLoad = createCircularIcon(iconUrl, color, isNormal, (dataUrl) => {
+      try {
+        marker.setIcon({
+          url: dataUrl,
+          scaledSize: new (window as any).google.maps.Size(64, 64),
+          anchor: anchorPoint
+        })
+      } catch (_) {}
+    })
+    paradaIconCancellers.value.push(cancelIconLoad)
 
     // Listener de hover usando InfoWindow compartido y notificación de hover
     marker.addListener('mouseover', () => {
