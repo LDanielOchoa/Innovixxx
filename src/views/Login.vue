@@ -41,7 +41,7 @@ const cargando = ref(false)
 const { t, locale } = useI18n()
 const lang = computed(() => locale.value)
 
-const recaptchaSiteKey = '6LcO_UEuAAAAAAbcBtj28wmJ6TivSxyhG-jQdscd'
+const recaptchaSiteKey = '6LcgmUIuAAAAALHO4bAZfTzyn8zO3-S8ga76jtde'
 const recaptchaReady = ref(false)
 
 const alternarContrasena = () => {
